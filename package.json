@@ -1,0 +1,22 @@
+{
+  "name": "english-dictation",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "nuxt dev",
+    "build": "nuxt build",
+    "start": "node .output/server/index.mjs",
+    "preview": "nuxt preview"
+  },
+  "dependencies": {
+    "mysql2": "3.11.0",
+    "ws": "8.18.0",
+    "xlsx": "^0.18.5"
+  },
+  "devDependencies": {
+    "nuxt": "3.12.4"
+  },
+  "overrides": {
+    "@nuxt/telemetry": "2.5.4"
+  }
+}
