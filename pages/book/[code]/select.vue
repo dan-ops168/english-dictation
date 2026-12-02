@@ -29,6 +29,12 @@ interface Group {
   desc: string
   words: Word[]
 }
+interface Me {
+  entitlements: {
+    scopeMode: 'book' | 'all'
+    bookCode: string
+  }[]
+}
 
 const route = useRoute()
 const code = String(route.params.code)
@@ -36,7 +42,14 @@ const unitsParam = String(route.query.units || '').trim()
 
 const { data: allUnits } = await useFetch<Unit[]>(`/api/books/${encodeURIComponent(code)}/units`)
 const { data: catalog } = await useFetch<Book[]>('/api/catalog')
+const { data: me } = await useFetch<Me>('/api/me', { getCachedData: () => undefined })
 const book = computed(() => (catalog.value || []).find(b => b.bookCode === code))
+const printUnlocked = computed(() =>
+  (me.value?.entitlements || []).some(e =>
+    e.scopeMode === 'all' || (e.scopeMode === 'book' && e.bookCode === code)
+  )
+)
+const showPaywall = ref(false)
 
 const targetKeys = unitsParam
   ? unitsParam.split(',').map(s => s.trim()).filter(Boolean)
@@ -89,12 +102,19 @@ function collapseAll() { collapsed.value = targetKeys.slice() }
 
 const order = ref<'book' | 'random'>('book')
 const seed = ref(Math.random().toString(36).slice(2, 9))
+const targetUrl = computed(() => {
+  const q = new URLSearchParams({ ids: selected.value.join(','), order: order.value })
+  if (order.value === 'random') q.set('seed', seed.value)
+  return `/book/${encodeURIComponent(code)}/words?${q.toString()}`
+})
 
 function generate() {
   if (!selectedCount.value) return
-  const q = new URLSearchParams({ ids: selected.value.join(','), order: order.value })
-  if (order.value === 'random') q.set('seed', seed.value)
-  navigateTo(`/book/${encodeURIComponent(code)}/words?${q.toString()}`)
+  if (!printUnlocked.value) {
+    showPaywall.value = true
+    return
+  }
+  navigateTo(targetUrl.value)
 }
 </script>
 
@@ -115,6 +135,14 @@ function generate() {
         <li><b>课本顺序</b>：按教材词序排列，适合背记核对。</li>
         <li><b>随机顺序</b>：打乱顺序，适合听写练习。</li>
       </ul>
+    </div>
+
+    <div v-if="!printUnlocked" class="card unlock-banner">
+      <div>
+        <b>打印练习卷需要解锁</b>
+        <p class="small muted" style="margin:2px 0 0">选词免费；生成打印版式前需要解锁本册。</p>
+      </div>
+      <button class="btn btn-primary btn-sm" @click="showPaywall = true">查看解锁方式</button>
     </div>
 
     <div class="toolbar spread" style="margin:14px 0 10px">
@@ -172,8 +200,16 @@ function generate() {
         {{ order === 'book' ? '按教材单元和单词顺序排列。' : '打乱顺序，适合做听写练习。' }}
       </p>
       <button class="btn btn-primary btn-block" :disabled="!selectedCount" @click="generate">
-        生成单词表 · {{ selectedCount }} 词
+        {{ printUnlocked ? `生成单词表 · ${selectedCount} 词` : `生成单词表 · 需解锁打印` }}
       </button>
     </div>
+
+    <Paywall
+      :open="showPaywall"
+      :book-code="code"
+      :title="book?.bookName"
+      :next="targetUrl"
+      @close="showPaywall = false"
+    />
   </section>
 </template>

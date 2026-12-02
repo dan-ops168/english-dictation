@@ -21,6 +21,7 @@ export default defineNuxtConfig({
       database: process.env.DB_NAME || 'english_dictation'
     },
     adminPassword: process.env.ADMIN_PASSWORD || '',
+    appSecret: process.env.APP_SECRET || '',
     xfyun: {
       appid: process.env.XFYUN_APPID || '',
       apikey: process.env.XFYUN_APIKEY || '',

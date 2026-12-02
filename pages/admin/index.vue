@@ -47,6 +47,7 @@ async function logout() {
         <p class="page-sub">共 {{ (books || []).length }} 套教材。点击「管理单元」维护单元与词条。</p>
       </div>
       <div class="admin-actions">
+        <NuxtLink to="/admin/access-codes" class="btn btn-sm">售卖与兑换码</NuxtLink>
         <NuxtLink to="/admin/import" class="btn btn-primary btn-sm">导入教材</NuxtLink>
         <button class="btn btn-sm" @click="logout">退出</button>
       </div>

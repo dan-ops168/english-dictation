@@ -37,6 +37,16 @@ interface Row {
   left?: Item
   right?: Item | null
 }
+interface Me {
+  entitlements: {
+    scopeMode: 'book' | 'all'
+    bookCode: string
+  }[]
+}
+interface PrintResponse {
+  words: Word[]
+  watermark: { device: string; date: string }
+}
 type PrintMode = 'han' | 'en' | 'both'
 
 const route = useRoute()
@@ -50,15 +60,27 @@ const { data: words, pending } = await useFetch<Word[]>('/api/words', {
   query: { book: code, units, ids, seed, order }
 })
 const { data: catalog } = await useFetch<Book[]>('/api/catalog')
+const { data: me } = await useFetch<Me>('/api/me', { getCachedData: () => undefined })
 const book = computed(() => (catalog.value || []).find(b => b.bookCode === code))
+
+const printUnlocked = computed(() =>
+  (me.value?.entitlements || []).some(e =>
+    e.scopeMode === 'all' || (e.scopeMode === 'book' && e.bookCode === code)
+  )
+)
 
 const hideChinese = ref(false)
 const printMode = ref<PrintMode>('both')
+const printWords = ref<Word[]>([])
+const printMeta = ref<PrintResponse['watermark'] | null>(null)
+const showPaywall = ref(false)
+const printLoading = ref(false)
+const printError = ref('')
 const { speak } = useSpeak()
 
 const sections = computed<Section[]>(() => {
   const map = new Map<string, Section>()
-  for (const w of words.value || []) {
+  for (const w of printWords.value) {
     if (!map.has(w.unitKey)) {
       map.set(w.unitKey, {
         unitKey: w.unitKey,
@@ -125,8 +147,36 @@ function startDictation() {
     query: { book: code, units, ids, seed, order }
   })
 }
-function printList() {
-  if (import.meta.client) window.print()
+
+async function printList() {
+  if (!words.value?.length) return
+  if (!printUnlocked.value) {
+    showPaywall.value = true
+    return
+  }
+
+  printLoading.value = true
+  printError.value = ''
+  try {
+    if (!printWords.value.length) {
+      const res = await $fetch<PrintResponse>('/api/print/sheet', {
+        query: { book: code, units, ids, seed, order }
+      })
+      printWords.value = res.words
+      printMeta.value = res.watermark
+    }
+    await nextTick()
+    if (import.meta.client) window.print()
+  } catch (e: any) {
+    const status = e?.statusCode || e?.status || e?.response?.status
+    if (status === 402) {
+      showPaywall.value = true
+    } else {
+      printError.value = e?.data?.statusMessage || e?.data?.message || '打印数据加载失败，请刷新后重试'
+    }
+  } finally {
+    printLoading.value = false
+  }
 }
 </script>
 
@@ -156,12 +206,27 @@ function printList() {
         <button :class="{ active: printMode === 'both' }" @click="printMode = 'both'">双向</button>
       </div>
       <div class="flex gap8 center">
+        <span v-if="!printUnlocked" class="tag tag-orange">打印未解锁</span>
         <label class="btn btn-sm" style="gap:8px">
-          <input type="checkbox" v-model="hideChinese" style="width:16px;height:16px;accent-color:var(--primary)">
+          <input v-model="hideChinese" type="checkbox" style="width:16px;height:16px;accent-color:var(--primary)">
           隐藏中文
         </label>
-        <button class="btn btn-sm btn-primary" :disabled="!words?.length" @click="printList">打印单词表</button>
+        <button class="btn btn-sm btn-primary" :disabled="!words?.length || printLoading" @click="printList">
+          {{ printLoading ? '准备打印…' : printUnlocked ? '打印单词表' : '打印单词表 · 需解锁' }}
+        </button>
       </div>
+    </div>
+
+    <div v-if="printError" class="alert alert-error no-print">{{ printError }}</div>
+
+    <div v-if="!printUnlocked" class="card unlock-banner no-print">
+      <div>
+        <b>打印练习卷需要解锁</b>
+        <p class="small muted" style="margin:2px 0 0">
+          免费可以查看词表、在线听写；解锁后可使用作答格、双向排版和跨单元组卷。
+        </p>
+      </div>
+      <button class="btn btn-primary btn-sm" @click="showPaywall = true">查看解锁方式</button>
     </div>
 
     <div v-if="pending" class="loading">加载中…</div>
@@ -182,7 +247,7 @@ function printList() {
       </div>
     </div>
 
-    <div v-if="words?.length" class="print-sheet">
+    <div v-if="printWords.length" class="print-sheet">
       <div v-for="dir in directions" :key="dir" class="print-doc">
         <h1 class="doc-title">{{ docTitle(dir) }}</h1>
 
@@ -222,6 +287,10 @@ function printList() {
             </tbody>
           </table>
         </section>
+
+        <div class="doc-watermark">
+          仅供个人学习使用 · 设备 {{ printMeta?.device }} · {{ printMeta?.date }}
+        </div>
       </div>
     </div>
 
@@ -230,5 +299,12 @@ function printList() {
         开始听写 · {{ words?.length || 0 }} 词
       </button>
     </div>
+
+    <Paywall
+      :open="showPaywall"
+      :book-code="code"
+      :title="book?.bookName"
+      @close="showPaywall = false"
+    />
   </section>
 </template>

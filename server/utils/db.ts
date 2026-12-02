@@ -28,3 +28,8 @@ export async function queryOne<T = any>(sql: string, params: any[] = []): Promis
   const rows = await query<T>(sql, params)
   return rows[0] ?? null
 }
+
+export async function execute(sql: string, params: any[] = []): Promise<any> {
+  const [result] = await getPool().execute(sql, params)
+  return result
+}
