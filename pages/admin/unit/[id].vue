@@ -123,6 +123,75 @@ async function deleteWord(w: Word) {
     toast(e?.data?.statusMessage || '删除失败', true)
   }
 }
+
+// 拖拽排序
+const draggingId = ref<number | null>(null)
+const dragOverId = ref<number | null>(null)
+const reordering = ref(false)
+const canDrag = computed(() => !keyword.value.trim() && !reordering.value)
+
+function onDragStart(e: DragEvent, w: Word) {
+  if (!canDrag.value) return
+  draggingId.value = w.id
+  dragOverId.value = null
+  if (e.dataTransfer) {
+    e.dataTransfer.effectAllowed = 'move'
+    e.dataTransfer.setData('text/plain', String(w.id))
+  }
+}
+
+function onDragOver(e: DragEvent, w: Word) {
+  if (!canDrag.value || draggingId.value == null) return
+  e.preventDefault()
+  if (e.dataTransfer) e.dataTransfer.dropEffect = 'move'
+  dragOverId.value = w.id
+}
+
+function onDragLeave(w: Word) {
+  if (dragOverId.value === w.id) dragOverId.value = null
+}
+
+async function onDrop(e: DragEvent, target: Word) {
+  e.preventDefault()
+  if (!canDrag.value || draggingId.value == null) return
+  const fromId = draggingId.value
+  const toId = target.id
+  dragOverId.value = null
+  draggingId.value = null
+  if (fromId === toId) return
+
+  const list = data.value?.words
+  if (!list) return
+  const fromIndex = list.findIndex(x => x.id === fromId)
+  const toIndex = list.findIndex(x => x.id === toId)
+  if (fromIndex < 0 || toIndex < 0) return
+
+  // 本地先调整顺序，提升交互响应
+  const moved = list.splice(fromIndex, 1)[0]
+  list.splice(toIndex, 0, moved)
+  // 同步更新本地 seq 显示
+  list.forEach((item, idx) => { item.seq = idx + 1 })
+
+  const orderedIds = list.map(x => x.id)
+  reordering.value = true
+  try {
+    await $fetch('/api/admin/words/reorder', {
+      method: 'POST',
+      body: { unitId, orderedIds }
+    })
+    toast('顺序已更新')
+  } catch (err: any) {
+    toast(err?.data?.statusMessage || '排序保存失败，已恢复原顺序', true)
+    await refresh()
+  } finally {
+    reordering.value = false
+  }
+}
+
+function onDragEnd() {
+  draggingId.value = null
+  dragOverId.value = null
+}
 </script>
 
 <template>
@@ -148,12 +217,17 @@ async function deleteWord(w: Word) {
     <template v-else>
       <div class="card">
         <input v-model="keyword" type="text" placeholder="搜索英文或中文…">
+        <p class="small muted mt8">
+          <template v-if="keyword.trim()">搜索状态下暂不支持拖拽排序，请清空搜索后再调整顺序。</template>
+          <template v-else>提示：拖拽左侧“☰”手柄可调整单词顺序，松开后自动保存。</template>
+        </p>
       </div>
 
       <div class="table-wrap mt16">
-        <table class="admin-table">
+        <table class="admin-table words-table">
           <thead>
             <tr>
+              <th class="cell-drag">排序</th>
               <th class="cell-tiny">序号</th>
               <th>英文</th>
               <th>中文</th>
@@ -164,7 +238,27 @@ async function deleteWord(w: Word) {
             </tr>
           </thead>
           <tbody>
-            <tr v-for="w in filtered" :key="w.id">
+            <tr
+              v-for="w in filtered"
+              :key="w.id"
+              :class="{
+                'dragging-row': draggingId === w.id,
+                'drag-over-row': dragOverId === w.id && draggingId !== w.id
+              }"
+              @dragover="onDragOver($event, w)"
+              @dragleave="onDragLeave(w)"
+              @drop="onDrop($event, w)"
+            >
+              <td class="cell-drag">
+                <span
+                  class="drag-handle"
+                  :class="{ disabled: !canDrag }"
+                  :draggable="canDrag"
+                  title="拖拽调整顺序"
+                  @dragstart="onDragStart($event, w)"
+                  @dragend="onDragEnd"
+                >☰</span>
+              </td>
               <td><input v-model.number="w.seq" type="number"></td>
               <td><input v-model="w.english" type="text"></td>
               <td><input v-model="w.chinese" type="text"></td>
@@ -183,7 +277,7 @@ async function deleteWord(w: Word) {
               </td>
             </tr>
             <tr v-if="!filtered.length">
-              <td colspan="7" class="empty">{{ keyword ? '没有匹配的词条。' : '本单元还没有词条，请在下方新增。' }}</td>
+              <td colspan="8" class="empty">{{ keyword ? '没有匹配的词条。' : '本单元还没有词条，请在下方新增。' }}</td>
             </tr>
           </tbody>
         </table>
@@ -207,7 +301,7 @@ async function deleteWord(w: Word) {
           <div class="field"><label>序号</label><input v-model.number="newWord.seq" type="number" placeholder="留空自动"></div>
           <div class="field"><label>&nbsp;</label><button class="btn btn-primary" :disabled="adding" @click="addWord">{{ adding ? '新增中…' : '新增' }}</button></div>
         </div>
-        <p class="small muted mt8">提示：类型用于听写时区分单词、短语和句子；音标与词性可留空。</p>
+        <p class="small muted mt8">提示：类型用于听写时区分单词、短语和句子；音标与词性可留空。新增时留空序号会自动排到末尾。</p>
       </div>
     </template>
   </section>

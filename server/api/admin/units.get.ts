@@ -14,6 +14,7 @@ export default defineEventHandler(async (event) => {
 
   const units = await query<any>(`
     SELECT u.id, u.unit_key, u.unit_title, u.unit_desc, u.unit_sort, u.status,
+           u.verified, u.verified_at,
            (SELECT COUNT(*) FROM word_entry w WHERE w.unit_id = u.id) AS word_count
     FROM textbook_unit u
     WHERE u.book_code = ?
@@ -39,6 +40,8 @@ export default defineEventHandler(async (event) => {
       unitDesc: u.unit_desc,
       unitSort: Number(u.unit_sort),
       status: Number(u.status),
+      verified: Number(u.verified) === 1,
+      verifiedAt: u.verified_at ? String(u.verified_at) : '',
       wordCount: Number(u.word_count)
     }))
   }

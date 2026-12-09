@@ -19,6 +19,8 @@ interface Unit {
   unitDesc: string
   unitSort: number
   status: number
+  verified: boolean
+  verifiedAt: string
   wordCount: number
 }
 
@@ -46,6 +48,82 @@ const bookForm = reactive({
   semester: 2, edition: '', editionYear: 0, bookName: ''
 })
 
+const coverInput = ref<HTMLInputElement | null>(null)
+const coverKey = ref(0)
+const uploadingCover = ref(false)
+
+function chooseCover() { coverInput.value?.click() }
+
+function loadImage(src: string): Promise<HTMLImageElement> {
+  return new Promise((resolve, reject) => {
+    const img = new Image()
+    img.onload = () => resolve(img)
+    img.onerror = () => reject(new Error('图片读取失败'))
+    img.src = src
+  })
+}
+
+async function makeCoverJpeg(file: File): Promise<Blob> {
+  const url = URL.createObjectURL(file)
+  try {
+    const img = await loadImage(url)
+    const max = 1000
+    const scale = Math.min(1, max / Math.max(img.naturalWidth, img.naturalHeight))
+    const width = Math.max(1, Math.round(img.naturalWidth * scale))
+    const height = Math.max(1, Math.round(img.naturalHeight * scale))
+    const canvas = document.createElement('canvas')
+    canvas.width = width
+    canvas.height = height
+    const ctx = canvas.getContext('2d')
+    if (!ctx) throw new Error('浏览器不支持图片处理')
+    ctx.fillStyle = '#fff'
+    ctx.fillRect(0, 0, width, height)
+    ctx.drawImage(img, 0, 0, width, height)
+    const blob = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, 'image/jpeg', 0.9))
+    if (!blob) throw new Error('封面处理失败')
+    return blob
+  } finally {
+    URL.revokeObjectURL(url)
+  }
+}
+
+async function onCoverChange(event: Event) {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  input.value = ''
+  if (!file) return
+  if (!file.type.startsWith('image/')) { toast('请选择图片文件', true); return }
+  if (file.size > 10 * 1024 * 1024) { toast('原图不能超过 10MB', true); return }
+  uploadingCover.value = true
+  try {
+    const jpeg = await makeCoverJpeg(file)
+    const fd = new FormData()
+    fd.append('bookCode', code)
+    fd.append('file', jpeg, `${code}.jpg`)
+    await $fetch('/api/admin/cover', { method: 'POST', body: fd })
+    coverKey.value++
+    toast('封面已更新')
+  } catch (e: any) {
+    toast(e?.data?.statusMessage || '封面上传失败', true)
+  } finally {
+    uploadingCover.value = false
+  }
+}
+
+async function resetCover() {
+  if (!window.confirm('确定恢复为默认封面？已上传的封面会被删除。')) return
+  uploadingCover.value = true
+  try {
+    await $fetch('/api/admin/cover', { method: 'DELETE', query: { bookCode: code } })
+    coverKey.value++
+    toast('已恢复默认封面')
+  } catch (e: any) {
+    toast(e?.data?.statusMessage || '恢复默认封面失败', true)
+  } finally {
+    uploadingCover.value = false
+  }
+}
+
 function openBookEdit() {
   const b = data.value?.book
   if (!b) return
@@ -71,14 +149,7 @@ async function saveUnit(u: Unit) {
   try {
     await $fetch('/api/admin/units', {
       method: 'POST',
-      body: {
-        bookCode: code,
-        unitKey: u.unitKey,
-        unitTitle: u.unitTitle,
-        unitDesc: u.unitDesc,
-        unitSort: u.unitSort,
-        status: u.status
-      }
+      body: { bookCode: code, unitKey: u.unitKey, unitTitle: u.unitTitle, unitDesc: u.unitDesc, unitSort: u.unitSort, status: u.status, verified: u.verified }
     })
     await refresh()
     toast(`单元「${u.unitTitle || u.unitKey}」已保存`)
@@ -87,31 +158,32 @@ async function saveUnit(u: Unit) {
   }
 }
 
+async function toggleVerified(u: Unit) {
+  const next = !u.verified
+  try {
+    await $fetch('/api/admin/units', {
+      method: 'POST',
+      body: { bookCode: code, unitKey: u.unitKey, unitTitle: u.unitTitle, unitDesc: u.unitDesc, unitSort: u.unitSort, status: u.status, verified: next }
+    })
+    await refresh()
+    toast(next ? `「${u.unitTitle || u.unitKey}」已标记为已核对` : `「${u.unitTitle || u.unitKey}」已取消核对`)
+  } catch (e: any) {
+    toast(e?.data?.statusMessage || '更新核对状态失败', true)
+  }
+}
+
 const newUnit = reactive({ unitKey: '', unitTitle: '', unitDesc: '', unitSort: 0 })
 const addingUnit = ref(false)
 
 async function addUnit() {
-  if (!newUnit.unitKey.trim()) {
-    toast('请填写单元编码，如 u1', true)
-    return
-  }
+  if (!newUnit.unitKey.trim()) { toast('请填写单元编码，如 u1', true); return }
   addingUnit.value = true
   try {
     await $fetch('/api/admin/units', {
       method: 'POST',
-      body: {
-        bookCode: code,
-        unitKey: newUnit.unitKey.trim(),
-        unitTitle: newUnit.unitTitle.trim(),
-        unitDesc: newUnit.unitDesc.trim(),
-        unitSort: newUnit.unitSort,
-        status: 1
-      }
+      body: { bookCode: code, unitKey: newUnit.unitKey.trim(), unitTitle: newUnit.unitTitle.trim(), unitDesc: newUnit.unitDesc.trim(), unitSort: newUnit.unitSort, status: 1 }
     })
-    newUnit.unitKey = ''
-    newUnit.unitTitle = ''
-    newUnit.unitDesc = ''
-    newUnit.unitSort = 0
+    newUnit.unitKey = ''; newUnit.unitTitle = ''; newUnit.unitDesc = ''; newUnit.unitSort = 0
     await refresh()
     toast('单元已新增')
   } catch (e: any) {
@@ -131,13 +203,18 @@ async function deleteUnit(u: Unit) {
     toast(e?.data?.statusMessage || '删除失败', true)
   }
 }
+
+function formatVerifiedAt(v: string) {
+  if (!v) return ''
+  return v.replace('T', ' ').slice(0, 16)
+}
 </script>
 
 <template>
   <section>
     <div class="admin-head">
       <div class="admin-head-main">
-        <BookCover :book-code="code" :name="data?.book?.bookName" size="md" />
+        <BookCover :key="coverKey" :book-code="code" :name="data?.book?.bookName" size="md" />
         <div>
           <div class="small muted"><NuxtLink to="/admin">← 教材列表</NuxtLink></div>
           <h1 class="page-title">{{ data?.book?.bookName || code }}</h1>
@@ -148,6 +225,9 @@ async function deleteUnit(u: Unit) {
         </div>
       </div>
       <div class="admin-actions">
+        <input ref="coverInput" type="file" accept="image/jpeg,image/png,image/webp" style="display:none" @change="onCoverChange">
+        <button class="btn btn-sm" :disabled="uploadingCover" @click="chooseCover">{{ uploadingCover ? '上传中…' : '上传封面' }}</button>
+        <button class="btn btn-sm" :disabled="uploadingCover" @click="resetCover">恢复默认</button>
         <NuxtLink to="/admin/import" class="btn btn-sm btn-primary">批量导入</NuxtLink>
         <button class="btn btn-sm" @click="openBookEdit">编辑书籍信息</button>
       </div>
@@ -163,10 +243,7 @@ async function deleteUnit(u: Unit) {
         <div class="field"><label>版本全称</label><input v-model="bookForm.versionName" type="text"></div>
         <div class="field"><label>版本编码</label><input v-model="bookForm.versionCode" type="text"></div>
         <div class="field"><label>年级</label><input v-model.number="bookForm.grade" type="number" min="1" max="12"></div>
-        <div class="field">
-          <label>学期</label>
-          <select v-model.number="bookForm.semester"><option :value="1">上册</option><option :value="2">下册</option></select>
-        </div>
+        <div class="field"><label>学期</label><select v-model.number="bookForm.semester"><option :value="1">上册</option><option :value="2">下册</option></select></div>
         <div class="field"><label>版次</label><input v-model="bookForm.edition" type="text" placeholder="如 2024"></div>
         <div class="field"><label>版次年份</label><input v-model.number="bookForm.editionYear" type="number"></div>
       </div>
@@ -189,6 +266,7 @@ async function deleteUnit(u: Unit) {
               <th>中文描述</th>
               <th class="cell-tiny">词数</th>
               <th class="cell-narrow">状态</th>
+              <th class="cell-narrow">核对</th>
               <th class="cell-actions"></th>
             </tr>
           </thead>
@@ -205,6 +283,15 @@ async function deleteUnit(u: Unit) {
                   <option :value="0">停用</option>
                 </select>
               </td>
+              <td>
+                <button
+                  class="btn btn-sm verify-btn"
+                  :class="u.verified ? 'is-verified' : 'is-unverified'"
+                  @click="toggleVerified(u)"
+                  :title="u.verified ? (u.verifiedAt ? `已核对：${formatVerifiedAt(u.verifiedAt)}` : '已核对') : '点击标记为已核对'"
+                >{{ u.verified ? '已核对' : '未核对' }}</button>
+                <div v-if="u.verified && u.verifiedAt" class="small muted verify-time">{{ formatVerifiedAt(u.verifiedAt) }}</div>
+              </td>
               <td class="cell-actions">
                 <button class="btn btn-sm" @click="saveUnit(u)">保存</button>
                 <NuxtLink :to="`/admin/unit/${u.id}`" class="btn btn-sm">词条</NuxtLink>
@@ -212,7 +299,7 @@ async function deleteUnit(u: Unit) {
               </td>
             </tr>
             <tr v-if="!data?.units?.length">
-              <td colspan="7" class="empty">本书还没有单元，请在下方新增，或使用批量导入。</td>
+              <td colspan="8" class="empty">本书还没有单元，请在下方新增，或使用批量导入。</td>
             </tr>
           </tbody>
         </table>
